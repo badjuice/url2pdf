@@ -5,16 +5,17 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import re
 import sys
 from datetime import datetime
 from html import unescape
 from pathlib import Path
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 from urllib.parse import urlparse, urlunparse
 
-INVALID_FILENAME_CHARS = "<>:/\\|?*\0\n\r\t"
+if TYPE_CHECKING:
+    import requests
+
 INVALID_FILENAME_PATTERN = re.compile(r"[<>:/\\|?*\x00-\x1f]")
 URL_CLEANUP = re.compile(r"^\s*([^\s]+)\s*$")
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", flags=re.I | re.S)
@@ -195,7 +196,7 @@ def collect_urls(args: argparse.Namespace, script_dir: Path) -> List[str]:
     return valid_urls
 
 
-def get_requests_session(retries: int, backoff_factor: float = 0.5):
+def get_requests_session(retries: int, backoff_factor: float = 0.5) -> "requests.Session":
     try:
         import requests
         from requests.adapters import HTTPAdapter
@@ -228,7 +229,7 @@ def get_requests_session(retries: int, backoff_factor: float = 0.5):
     return session
 
 
-def fetch_page(session, url: str, timeout: int, retries: int) -> Optional[object]:
+def fetch_page(session: "requests.Session", url: str, timeout: int, retries: int) -> Optional["requests.Response"]:
     try:
         from requests.exceptions import RequestException
     except ModuleNotFoundError as exc:
