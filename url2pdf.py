@@ -14,39 +14,14 @@ from pathlib import Path
 from typing import List, Optional
 from urllib.parse import urlparse, urlunparse
 
-try:
-    import requests
-    from requests.adapters import HTTPAdapter
-    from requests.exceptions import RequestException
-    from urllib3.util.retry import Retry
-except ModuleNotFoundError as exc:
-    print("Missing required Python module: %s" % exc.name, file=sys.stderr)
-    print(
-        "Install dependencies with: pip install requests weasyprint\n"
-        "or: pip install requests pdfkit",
-        file=sys.stderr,
-    )
-    raise SystemExit(1)
-
-PDF_RENDERERS = []
-try:
-    from weasyprint import HTML
-
-    PDF_RENDERERS.append("weasyprint")
-except ImportError:
-    HTML = None  # type: ignore
-
-try:
-    import pdfkit
-
-    PDF_RENDERERS.append("pdfkit")
-except ImportError:
-    pdfkit = None  # type: ignore
-
 INVALID_FILENAME_CHARS = "<>:/\\|?*\0\n\r\t"
 INVALID_FILENAME_PATTERN = re.compile(r"[<>:/\\|?*\x00-\x1f]")
 URL_CLEANUP = re.compile(r"^\s*([^\s]+)\s*$")
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", flags=re.I | re.S)
+
+
+class RawDefaultsHelpFormatter(argparse.ArgumentDefaultsHelpFormatter, argparse.RawDescriptionHelpFormatter):
+    pass
 
 
 class Url2PdfError(Exception):
@@ -56,7 +31,13 @@ class Url2PdfError(Exception):
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Convert a list of web pages into individual PDF files.",
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        formatter_class=RawDefaultsHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  python url2pdf.py --url https://example.com https://example.org\n"
+            "  python url2pdf.py --file urls.txt --saveto downloads --loglevel debug\n"
+            "  python url2pdf.py --file urls.txt --saveto C:\\output --retries 5\n"
+        ),
     )
     parser.add_argument(
         "--url",
@@ -214,7 +195,20 @@ def collect_urls(args: argparse.Namespace, script_dir: Path) -> List[str]:
     return valid_urls
 
 
-def get_requests_session(retries: int, backoff_factor: float = 0.5) -> requests.Session:
+def get_requests_session(retries: int, backoff_factor: float = 0.5):
+    try:
+        import requests
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+    except ModuleNotFoundError as exc:
+        print("Missing required Python module: %s" % exc.name, file=sys.stderr)
+        print(
+            "Install dependencies with: pip install requests weasyprint\n"
+            "or: pip install requests pdfkit",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
     session = requests.Session()
     retry = Retry(
         total=retries,
@@ -234,7 +228,18 @@ def get_requests_session(retries: int, backoff_factor: float = 0.5) -> requests.
     return session
 
 
-def fetch_page(session: requests.Session, url: str, timeout: int, retries: int) -> Optional[requests.Response]:
+def fetch_page(session, url: str, timeout: int, retries: int) -> Optional[object]:
+    try:
+        from requests.exceptions import RequestException
+    except ModuleNotFoundError as exc:
+        print("Missing required Python module: %s" % exc.name, file=sys.stderr)
+        print(
+            "Install dependencies with: pip install requests weasyprint\n"
+            "or: pip install requests pdfkit",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
     last_error: Optional[Exception] = None
     for attempt in range(1, retries + 1):
         try:
@@ -279,10 +284,18 @@ def extract_title(html: str, url: str) -> str:
 
 
 def choose_pdf_renderer() -> str:
-    if "weasyprint" in PDF_RENDERERS:
+    try:
+        from weasyprint import HTML  # noqa: F401
         return "weasyprint"
-    if "pdfkit" in PDF_RENDERERS:
+    except (ImportError, OSError):
+        pass
+
+    try:
+        import pdfkit  # noqa: F401
         return "pdfkit"
+    except ImportError:
+        pass
+
     raise Url2PdfError(
         "No supported PDF rendering backend found. Install weasyprint or pdfkit."
     )
@@ -292,8 +305,12 @@ def render_pdf(html: str, output_path: Path, base_url: str) -> None:
     renderer = choose_pdf_renderer()
     logging.debug("Using PDF renderer: %s", renderer)
     if renderer == "weasyprint":
+        from weasyprint import HTML
+
         HTML(string=html, base_url=base_url).write_pdf(str(output_path))
     elif renderer == "pdfkit":
+        import pdfkit
+
         pdfkit.from_string(html, str(output_path))
     else:
         raise Url2PdfError("Unsupported PDF renderer: %s" % renderer)
