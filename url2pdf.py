@@ -250,8 +250,16 @@ def fetch_page(session: "requests.Session", url: str, timeout: int, retries: int
             return response
         except RequestException as exc:
             last_error = exc
-            status = getattr(exc, "response", None)
-            if status is not None and status.status_code >= 400:
+            response = getattr(exc, "response", None)
+            status_code = response.status_code if response is not None else None
+            if status_code is not None:
+                if 400 <= status_code < 500:
+                    logging.warning(
+                        "HTTP 4xx error for URL %s: %s -- skipping without retry",
+                        url,
+                        exc,
+                    )
+                    break
                 logging.warning(
                     "HTTP error for URL %s: %s (attempt %d of %d)",
                     url,
@@ -267,8 +275,9 @@ def fetch_page(session: "requests.Session", url: str, timeout: int, retries: int
                     attempt,
                     retries,
                 )
-            if attempt < retries:
+            if attempt < retries and (status_code is None or status_code >= 500):
                 continue
+            break
     logging.error("Failed to fetch %s after %d attempts: %s", url, retries, last_error)
     return None
 
