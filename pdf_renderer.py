@@ -1,81 +1,117 @@
-import importlib
-import importlib.util
 import logging
-import shutil
-import subprocess
-import sys
+import time
 from pathlib import Path
 
 from exceptions import Url2PdfError
+from typing import Optional
+from utils import extract_title, sanitize_filename
 
 
-def is_module_importable(module_name: str) -> bool:
-    if importlib.util.find_spec(module_name) is None:
-        return False
+def render_pdf(
+    url: str,
+    output_dir: Path,
+    seq: int,
+    total: int,
+    timeout: int = 30000,
+    retries: int = 3,
+    custom_title: Optional[str] = None,
+):
     try:
-        completed = subprocess.run(
-            [sys.executable, "-c", f"import {module_name}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        return completed.returncode == 0
-    except Exception:
-        return False
-
-
-def choose_pdf_renderer() -> str:
-    if is_module_importable("weasyprint"):
-        return "weasyprint"
-
-    try:
-        import pdfkit  # noqa: F401
-    except ImportError:
-        pdfkit = None
-
-    if pdfkit is not None:
-        if shutil.which("wkhtmltopdf"):
-            return "pdfkit"
-        logging.warning(
-            "pdfkit is installed but wkhtmltopdf executable is missing. "
-            "Install wkhtmltopdf or use weasyprint."
-        )
-
-    raise Url2PdfError(
-        "No supported PDF rendering backend found. "
-        "Install weasyprint or pdfkit and wkhtmltopdf."
-    )
-
-
-def _render_with_pdfkit(html: str, output_path: Path) -> None:
-    try:
-        import pdfkit
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, sync_playwright
     except ImportError as exc:
-        raise Url2PdfError("pdfkit is not installed") from exc
+        raise Url2PdfError(
+            "Playwright is not installed. Install it with: pip install playwright"
+        ) from exc
 
-    if shutil.which("wkhtmltopdf") is None:
-        raise Url2PdfError("wkhtmltopdf executable not found")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    seq_width = max(1, len(str(total)))
+    timeout_ms = int(timeout * 1000)
 
-    config = pdfkit.configuration()
-    pdfkit.from_string(html, str(output_path), configuration=config)
-
-
-def render_pdf(html: str, output_path: Path, base_url: str) -> None:
-    renderer = choose_pdf_renderer()
-    logging.debug("Using PDF renderer: %s", renderer)
-
-    if renderer == "weasyprint":
+    for attempt in range(1, max(1, retries) + 1):
+        start = time.perf_counter()
         try:
-            from weasyprint import HTML
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch()
+                page = browser.new_page()
 
-            HTML(string=html, base_url=base_url).write_pdf(str(output_path))
+                response = page.goto(url, timeout=timeout_ms, wait_until="load")
+                if response is not None and 400 <= response.status < 500:
+                    raise Url2PdfError(f"HTTP {response.status} error for URL: {url}")
+
+                try:
+                    page.wait_for_load_state("networkidle", timeout=timeout_ms)
+                except PlaywrightTimeoutError:
+                    logging.debug(
+                        "Network idle did not occur for %s within %s seconds; continuing with loaded page.",
+                        url,
+                        timeout,
+                    )
+
+                page.evaluate(
+                    '''() => {
+                        document.querySelectorAll('body *').forEach((node) => {
+                            const style = getComputedStyle(node);
+                            if (['fixed', 'sticky'].includes(style.position)) {
+                                node.remove();
+                            }
+                        });
+                        document.querySelectorAll('html *').forEach((node) => {
+                            const style = getComputedStyle(node);
+                            if (style.overflow === 'hidden') {
+                                node.style.overflow = 'visible';
+                            }
+                            if (style.overflowX === 'hidden') {
+                                node.style.overflowX = 'visible';
+                            }
+                            if (style.overflowY === 'hidden') {
+                                node.style.overflowY = 'visible';
+                            }
+                        });
+                        const html = document.querySelector('html');
+                        if (html) {
+                            html.style.overflow = 'visible';
+                            html.style.overflowX = 'visible';
+                            html.style.overflowY = 'visible';
+                        }
+                    }''',
+                )
+
+                content = page.content()
+                raw_title = custom_title if custom_title else extract_title(content, url)
+                safe_title = sanitize_filename(raw_title, fallback="page")
+                seq_str = str(seq).zfill(seq_width)
+                filename = f"{safe_title} - [{seq_str} of {total}].pdf"
+                output_path = output_dir / filename
+                page.pdf(path=str(output_path), format="A4", print_background=True)
+
+                if not output_path.exists():
+                    raise Url2PdfError(f"PDF generation failed for {url}")
+
+                elapsed = time.perf_counter() - start
+                file_size = output_path.stat().st_size
+                return output_path, file_size, elapsed
+        except Url2PdfError:
+            raise
+        except PlaywrightTimeoutError as exc:
+            if attempt >= retries:
+                raise Url2PdfError(f"Timeout while loading {url}") from exc
+            logging.warning(
+                "Timeout on attempt %s/%s for %s; retrying...",
+                attempt,
+                retries,
+                url,
+            )
+            continue
         except Exception as exc:
-            logging.warning("weasyprint failed: %s", exc)
-            if shutil.which("wkhtmltopdf") is None:
-                raise Url2PdfError(
-                    "weasyprint failed and wkhtmltopdf is not available for fallback"
-                ) from exc
-            _render_with_pdfkit(html, output_path)
-    elif renderer == "pdfkit":
-        _render_with_pdfkit(html, output_path)
-    else:
-        raise Url2PdfError("Unsupported PDF renderer: %s" % renderer)
+            if attempt >= retries:
+                raise Url2PdfError(f"Failed rendering {url} after {retries} attempts") from exc
+            logging.warning(
+                "Attempt %s/%s failed for %s: %s; retrying...",
+                attempt,
+                retries,
+                url,
+                exc,
+            )
+            continue
+
+    raise Url2PdfError(f"Failed rendering {url} after {retries} attempts")

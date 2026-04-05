@@ -40,6 +40,11 @@ def parse_arguments() -> argparse.Namespace:
         help="Directory where PDF files are written.",
     )
     parser.add_argument(
+        "--title",
+        dest="custom_title",
+        help="Custom base title to use for all output PDF files.",
+    )
+    parser.add_argument(
         "--loglevel",
         dest="loglevel",
         default="information",
@@ -54,8 +59,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--timeout",
         type=int,
-        default=20,
-        help="Timeout for each HTTP request in seconds.",
+        default=60,
+        help="Timeout for each page render in seconds.",
     )
     return parser.parse_args()
 

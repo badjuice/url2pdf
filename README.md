@@ -2,16 +2,20 @@
 
 A simple Python script to convert web pages into individual PDF files.
 
+## Why does this exist
+
+I created this simple project in order to help a brother of mine with a problem he had, which was to save various driver's license exercises that were being served on Google Forms. So I basically needed to save HTML pages as PDF files. I could save the pages on the browser by using the Print to PDF feature but doing this task manually would have been very time consuming so, here we go...
+
 ## What it does
 
 - Reads URLs from a single `--url` argument, a `--file` text file, or from `urls.txt` if none are provided.
-- Fetches each web page and converts the HTML to PDF.
+- Renders each web page in Chromium via Playwright and saves a high-fidelity PDF.
 - Saves PDF files into a `downloads/` folder by default or a custom folder using `--saveto`.
 - Names output files with the page title and an indexed pattern like:
   `Page Title - [001 of 120].pdf`.
 - Handles accented characters and other filename-safe characters correctly.
 - Logs progress and errors to both the console and `logs/log-[timestamp].log`.
-- Retries failed requests for transient network errors.
+- Retries failed render attempts for transient network or load errors.
 - Skips invalid URLs and continues processing the rest.
 - Skips HTTP 4xx errors immediately without retrying and logs the issue.
 
@@ -21,24 +25,22 @@ A simple Python script to convert web pages into individual PDF files.
 - positional URL support so you can run `python url2pdf.py https://example.com`
 - ANSI color console output for messages and levels
 - `--file` support for a text file containing URLs
+- `--title` support for a custom output PDF title
 - `--saveto` support to specify a custom output folder
 - `--loglevel` support to control console logging verbosity
-- `--retries` support for retrying network requests
-- `--timeout` support for HTTP request timeout
-- Automatic `https://` prefix for URLs without a protocol
-- URL validation before downloads
+- `--retries` support for retrying page rendering when network or timeout errors happen
+- `--timeout` support for page render timeout in seconds
+- URL validation before rendering
 - Graceful handling of bad input and partial failures
 - Graceful Ctrl+C cancellation during download and conversion
 - Compact ASCII progress bar at the top of the console while log messages scroll below
-- PDF rendering using `weasyprint` if available
-- Fallback to `pdfkit` only when `wkhtmltopdf` is installed
+- High-fidelity Chromium rendering through Playwright
 
 ## Requirements
 
 - Python 3.8+
-- `requests`
-- `weasyprint` or `pdfkit`
-- If using `pdfkit`, you must also install `wkhtmltopdf`
+- `playwright`
+- `beautifulsoup4`
 
 ## Installation
 
@@ -56,42 +58,13 @@ source .venv/bin/activate    # Linux / macOS
 pip install -r requirements.txt
 ```
 
-### 3. Install `wkhtmltopdf` (only required for `pdfkit` fallback)
-
-#### Linux
-
-On Debian/Ubuntu:
+### 3. Install Playwright browsers
 
 ```bash
-sudo apt update
-sudo apt install -y wkhtmltopdf
+python -m playwright install
 ```
 
-On Fedora:
-
-```bash
-sudo dnf install -y wkhtmltopdf
-```
-
-On Arch Linux:
-
-```bash
-sudo pacman -S wkhtmltopdf
-```
-
-#### macOS
-
-Using Homebrew:
-
-```bash
-brew install wkhtmltopdf
-```
-
-#### Windows
-
-1. Download the installer from the official repository:
-   https://github.com/wkhtmltopdf/packaging/releases
-2. Install the package and ensure the `wkhtmltopdf` executable is on your `PATH`.
+If you use a virtual environment, activate it first and then run the install step.
 
 ## Usage
 
@@ -104,7 +77,7 @@ python url2pdf.py --file urls.txt
 ```
 
 ```bash
-python url2pdf.py --file urls.txt --saveto downloads --loglevel debug --retries 5
+python url2pdf.py --file urls.txt --saveto downloads --title "My Report" --loglevel debug --retries 5
 ```
 
 ### Example: default file fallback
@@ -122,11 +95,12 @@ python url2pdf.py
 - `2` or `warning` → warning
 - `3` or `error` → error
 
+Default `--timeout` is 60 seconds per page render. Increase it for heavy or slow-loading pages.
+
 ## Notes
 
-- The script uses `weasyprint` first if available.
-- If `weasyprint` is unavailable, it will use `pdfkit` only if `wkhtmltopdf` is installed.
-- If both renderers are unavailable, the script will exit with a clear error message.
+- The script renders each page in Chromium through Playwright for high-fidelity PDFs.
+- If Playwright is not installed, install it with `pip install playwright` and `python -m playwright install`.
 - The script supports Ctrl+C and will terminate cleanly while preserving logs.
 
 ## Output
@@ -136,6 +110,5 @@ python url2pdf.py
 
 ## Troubleshooting
 
-- If you see a `No wkhtmltopdf executable found` error, install `wkhtmltopdf` and make sure it is visible on your system `PATH`.
-- If `weasyprint` fails due to missing GTK/WebKit dependencies, install the platform-specific dependencies from:
-  https://doc.courtbouillon.org/weasyprint/stable/first_steps.html
+- If Playwright is not installed, run `pip install playwright` and then `python -m playwright install`.
+- If Chromium fails to launch, ensure your environment has the required browser dependencies for Playwright.

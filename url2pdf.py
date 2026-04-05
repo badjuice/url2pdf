@@ -1,51 +1,49 @@
 #!/usr/bin/env python3
 """Convert web pages to individual PDF files from a URL list."""
 
+import logging
 from pathlib import Path
+from typing import Optional
 
 from cli import parse_arguments, normalize_loglevel
 from exceptions import Url2PdfError
-from http_client import fetch_page, get_requests_session
 from logging_config import setup_logging
 from pdf_renderer import render_pdf
 from progress import ProgressDisplay
-from utils import collect_urls, extract_title, sanitize_filename
+from utils import collect_urls
 
 
-def run_conversion(urls, output_dir: Path, retries: int, timeout: int) -> None:
+def run_conversion(urls, output_dir: Path, retries: int, timeout: int, custom_title: Optional[str] = None) -> None:
     if not urls:
         raise Url2PdfError("No valid URLs to convert.")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    session = get_requests_session(retries)
     total = len(urls)
+    failures = 0
     progress = ProgressDisplay(total)
     progress.update(0, 0)
 
     for index, url in enumerate(urls, start=1):
-        response, bytes_downloaded, _ = fetch_page(session, url, timeout=timeout, retries=retries)
-        progress.update(index, bytes_downloaded)
-
-        if response is None:
-            continue
-
-        content = response.text
-        if not content.strip():
-            continue
-
-        title = extract_title(content, url)
-        safe_title = sanitize_filename(title, fallback="page")
-        filename = f"{safe_title} - [{index:0{len(str(total))}d} of {total}].pdf"
-        target_path = output_dir / filename
-
         try:
-            render_pdf(content, target_path, base_url=url)
-        except Url2PdfError:
-            raise
-        except Exception as exc:
-            raise Url2PdfError(f"Failed to convert {url} to PDF: {exc}") from exc
+            _, bytes_written, elapsed = render_pdf(
+                url,
+                output_dir,
+                index,
+                total,
+                timeout=timeout,
+                retries=retries,
+                custom_title=custom_title,
+            )
+            progress.update(index, bytes_written, elapsed)
+        except Url2PdfError as exc:
+            logging.error("Failed to convert %s: %s", url, exc)
+            failures += 1
+            progress.update(index, 0)
+            continue
 
     progress.done()
+    if failures == total:
+        raise Url2PdfError("All URL conversions failed. Check your timeout settings or network access.")
 
 
 def main() -> int:
@@ -69,7 +67,13 @@ def main() -> int:
         save_path = (script_dir / save_path).resolve()
 
     try:
-        run_conversion(urls, save_path, retries=args.retries, timeout=args.timeout)
+        run_conversion(
+            urls,
+            save_path,
+            retries=args.retries,
+            timeout=args.timeout,
+            custom_title=getattr(args, "custom_title", None),
+        )
     except KeyboardInterrupt:
         print("\nConversion interrupted by user.")
         return 1
